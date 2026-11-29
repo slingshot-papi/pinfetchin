@@ -32,6 +32,7 @@ from flask import (
     send_from_directory,
     stream_with_context,
 )
+from werkzeug.exceptions import HTTPException
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -43,6 +44,7 @@ from updater import get_installed_version, start_background_updater, update_ytdl
 update_ytdlp_if_needed()
 
 from extractor import extract_pinterest_media, clean_pinterest_url
+from security import validate_pinterest_url
 
 start_background_updater()
 
@@ -54,6 +56,33 @@ TAKEDOWN_LOG_PATH = os.path.join(BASE_DIR, "takedown_requests.jsonl")
 CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "contact@pinfetch.app")
 
 app = Flask(__name__, static_folder=STATIC_DIR, template_folder=TEMPLATES_DIR)
+# Cap request body size at 64 KB to prevent large-payload DoS
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+
+
+@app.after_request
+def apply_security_headers(response: Response) -> Response:
+    """Attach standard HTTP security headers to every response."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://partner.googleadservices.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data: https://*.pinimg.com https://*.pinterest.com; "
+        "media-src 'self' blob: https://*.pinimg.com https://*.pinterest.com; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "object-src 'none';",
+    )
+    if request.is_secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -61,6 +90,8 @@ app = Flask(__name__, static_folder=STATIC_DIR, template_folder=TEMPLATES_DIR)
 # ---------------------------------------------------------------------------
 class SlidingWindowRateLimiter:
     """In-memory per-IP sliding window rate limiter to prevent server overload."""
+
+    _MAX_TRACKED_IPS = 10000
 
     def __init__(self):
         self._buckets: dict[str, dict[str, deque]] = defaultdict(lambda: defaultdict(deque))
@@ -75,7 +106,16 @@ class SlidingWindowRateLimiter:
         cutoff = now - window_seconds
 
         with self._lock:
-            timestamps = self._buckets[bucket][client_ip]
+            bucket_map = self._buckets[bucket]
+            # Evict stale entries if spoofed headers grow the map
+            if len(bucket_map) >= self._MAX_TRACKED_IPS and client_ip not in bucket_map:
+                stale_ips = [ip for ip, dq in bucket_map.items() if not dq or dq[-1] <= cutoff]
+                for ip in stale_ips:
+                    del bucket_map[ip]
+                if len(bucket_map) >= self._MAX_TRACKED_IPS:
+                    bucket_map.pop(next(iter(bucket_map)))
+
+            timestamps = bucket_map[client_ip]
             while timestamps and timestamps[0] <= cutoff:
                 timestamps.popleft()
 
@@ -196,23 +236,26 @@ def api_extract():
         if not raw_url:
             return jsonify({"success": False, "error": "Please enter a valid Pinterest URL."}), 400
 
-        # Validate Pinterest URL pattern
-        if not re.search(r'(pinterest\.[a-z.]+|pin\.it|pinimg\.com)', raw_url, re.IGNORECASE):
+        # Strict SSRF & Pinterest domain validation
+        ok, validated = validate_pinterest_url(raw_url, allow_pin_it=True, resolve_dns=True)
+        if not ok:
             return jsonify({
                 "success": False,
                 "error": "Please enter a valid Pinterest URL (e.g. https://pinterest.com/pin/... or https://pin.it/...)."
             }), 400
 
-        result = extract_pinterest_media(raw_url)
+        result = extract_pinterest_media(validated)
         if not result.get("success"):
             return jsonify(result), 400
 
         return jsonify(result)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error in api_extract: {e}", exc_info=True)
         return jsonify({
             "success": False,
-            "error": f"An error occurred while fetching video details: {str(e)}"
+            "error": "An error occurred while fetching video details. Please try again."
         }), 500
 
 
@@ -234,14 +277,19 @@ def api_download():
     if not target_url:
         return "Missing url parameter", 400
 
-    # Ensure target (and optional separate audio stream) are from trusted pinterest CDN
-    parsed = re.match(r'^https?://([^/]+)', target_url)
-    if not parsed or not re.search(r'(pinimg\.com|pinterest\.com)', parsed.group(1)):
+    # Strict SSRF validation: only HTTPS URLs on official Pinterest/pinimg domains with public IPs
+    ok_target, target_checked = validate_pinterest_url(
+        target_url, allow_pin_it=False, require_https=True, resolve_dns=True
+    )
+    if not ok_target:
         return "Invalid download URL origin", 403
+    target_url = target_checked
+
     if audio_url:
-        parsed_audio = re.match(r'^https?://([^/]+)', audio_url)
-        if not parsed_audio or not re.search(r'(pinimg\.com|pinterest\.com)', parsed_audio.group(1)):
-            audio_url = ""
+        ok_audio, audio_checked = validate_pinterest_url(
+            audio_url, allow_pin_it=False, require_https=True, resolve_dns=True
+        )
+        audio_url = audio_checked if ok_audio else ""
 
     safe_title = sanitize_filename(custom_title)
     is_image = (media_type == "image") or any(target_url.lower().endswith(x) for x in ['.jpg', '.jpeg', '.png', '.webp', '.gif'])
@@ -267,6 +315,8 @@ def api_download():
             if audio_url:
                 cmd = [
                     "ffmpeg", "-y",
+                    "-protocol_whitelist", "https,tls,tcp",
+                    "-rw_timeout", "15000000",
                     "-user_agent", ua,
                     "-headers", "Referer: https://www.pinterest.com/\r\n",
                     "-i", target_url,
@@ -285,6 +335,8 @@ def api_download():
             else:
                 cmd = [
                     "ffmpeg", "-y",
+                    "-protocol_whitelist", "https,tls,tcp",
+                    "-rw_timeout", "15000000",
                     "-user_agent", ua,
                     "-headers", "Referer: https://www.pinterest.com/\r\n",
                     "-i", target_url,
@@ -329,7 +381,7 @@ def api_download():
             )
         except Exception as e:
             logger.error(f"HLS to MP4 remux error: {e}")
-            return f"Error converting video to MP4: {str(e)}", 500
+            return "Error converting video to MP4.", 500
 
     # Case 2: Direct file stream (MP4 video or JPG image)
     req_headers = {
@@ -346,7 +398,21 @@ def api_download():
         req_headers["Range"] = client_range
 
     try:
-        remote_resp = _download_session.get(target_url, headers=req_headers, stream=True, timeout=20)
+        remote_resp = _download_session.get(
+            target_url, headers=req_headers, stream=True, timeout=20, allow_redirects=False
+        )
+        if remote_resp.is_redirect and remote_resp.headers.get("Location"):
+            redir_url = remote_resp.headers["Location"]
+            ok_redir, redir_checked = validate_pinterest_url(
+                redir_url, allow_pin_it=False, require_https=True, resolve_dns=True
+            )
+            if not ok_redir:
+                remote_resp.close()
+                return "Invalid redirect target", 403
+            remote_resp.close()
+            remote_resp = _download_session.get(
+                redir_checked, headers=req_headers, stream=True, timeout=20, allow_redirects=False
+            )
 
         # Build response headers
         resp_headers = {
@@ -376,7 +442,7 @@ def api_download():
         )
     except Exception as e:
         logger.error(f"Download stream error: {e}")
-        return f"Error downloading file: {str(e)}", 500
+        return "Error downloading file.", 500
 
 
 @app.route("/api/audio")
@@ -391,15 +457,25 @@ def api_audio():
     if not video_url:
         return "Missing video url", 400
 
+    ok_audio, video_url_checked = validate_pinterest_url(
+        video_url, allow_pin_it=False, require_https=True, resolve_dns=True
+    )
+    if not ok_audio:
+        return "Invalid audio URL origin", 403
+
     safe_title = sanitize_filename(title)
     filename = f"{safe_title}.mp3"
 
     try:
-        # ffmpeg command to extract MP3 to stdout pipe
+        # ffmpeg command to extract MP3 to stdout pipe (restricted to HTTPS protocols)
         cmd = [
             "ffmpeg",
             "-y",
-            "-i", video_url,
+            "-protocol_whitelist", "https,tls,tcp",
+            "-rw_timeout", "15000000",
+            "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "-headers", "Referer: https://www.pinterest.com/\r\n",
+            "-i", video_url_checked,
             "-vn",
             "-acodec", "libmp3lame",
             "-q:a", "2",
@@ -438,7 +514,7 @@ def api_audio():
         )
     except Exception as e:
         logger.error(f"Audio extraction error: {e}")
-        return f"Error extracting audio: {str(e)}", 500
+        return "Error extracting audio.", 500
 
 
 @app.route("/manifest.json")
@@ -481,8 +557,27 @@ def terms():
 
 @app.route("/takedown", methods=["GET", "POST"])
 def takedown():
-    """Takedown request page."""
+    """Takedown request page with rate limiting and same-origin CSRF check."""
     if request.method == "POST":
+        # Rate-limit takedown submissions (5 per 10 minutes per IP)
+        allowed, _, retry_after = rate_limiter.is_allowed("takedown", get_client_ip(), 5, 600)
+        if not allowed:
+            return Response(
+                f"Too many takedown submissions. Please wait {retry_after} seconds.",
+                status=429,
+                mimetype="text/plain",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        # Basic CSRF protection: verify Origin/Referer host matches request host when present
+        origin = request.headers.get("Origin") or request.headers.get("Referer")
+        if origin:
+            from urllib.parse import urlparse
+            origin_host = urlparse(origin).netloc.lower()
+            req_host = (request.host or "").lower()
+            if origin_host and req_host and origin_host != req_host:
+                return "Cross-site form submission rejected.", 403
+
         form = request.form
         entry = {
             "id": str(uuid.uuid4()),

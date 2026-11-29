@@ -316,7 +316,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
-        // Render Formats Table
+        // Render Formats Table (safe DOM APIs to prevent XSS)
         formatsListContainer.innerHTML = '';
         if (data.formats && data.formats.length > 0) {
             data.formats.forEach((fmt) => {
@@ -327,20 +327,37 @@ document.addEventListener('DOMContentLoaded', () => {
                 const fileExt = (data.type === 'image' || fmt.is_image) ? (fmt.ext || 'jpg') : 'mp4';
                 const dlUrl = buildDownloadUrl(fmt, data.title, data.type);
 
-                row.innerHTML = `
-                    <div class="format-title-wrap">
-                        <span class="badge-res ${isHD ? 'hd' : ''}">${fmt.quality || 'Standard'}</span>
-                        <span class="format-meta-text">${fmt.resolution || ''} • ${fileExt.toUpperCase()}</span>
-                    </div>
-                    <a href="${dlUrl}" class="btn-format-dl" download="${sanitizeTitle(data.title)}.${fileExt}">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="7 10 12 15 17 10"></polyline>
-                            <line x1="12" y1="15" x2="12" y2="3"></line>
-                        </svg>
-                        <span>Download .${fileExt.toUpperCase()}</span>
-                    </a>
+                const titleWrap = document.createElement('div');
+                titleWrap.className = 'format-title-wrap';
+
+                const badge = document.createElement('span');
+                badge.className = `badge-res ${isHD ? 'hd' : ''}`;
+                badge.textContent = fmt.quality || 'Standard';
+
+                const meta = document.createElement('span');
+                meta.className = 'format-meta-text';
+                meta.textContent = `${fmt.resolution || ''} • ${fileExt.toUpperCase()}`;
+
+                titleWrap.appendChild(badge);
+                titleWrap.appendChild(meta);
+
+                const dlLink = document.createElement('a');
+                dlLink.href = dlUrl;
+                dlLink.className = 'btn-format-dl';
+                dlLink.setAttribute('download', `${sanitizeTitle(data.title)}.${fileExt}`);
+                dlLink.innerHTML = `
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="7 10 12 15 17 10"></polyline>
+                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
                 `;
+                const dlSpan = document.createElement('span');
+                dlSpan.textContent = `Download .${fileExt.toUpperCase()}`;
+                dlLink.appendChild(dlSpan);
+
+                row.appendChild(titleWrap);
+                row.appendChild(dlLink);
                 formatsListContainer.appendChild(row);
             });
         }
@@ -489,18 +506,37 @@ document.addEventListener('DOMContentLoaded', () => {
             list.forEach(item => {
                 const card = document.createElement('div');
                 card.className = 'history-card';
-                card.innerHTML = `
-                    <img class="history-thumb" src="${item.thumbnail || '/static/icons/favicon.svg'}" alt="Pin thumbnail" loading="lazy">
-                    <div class="history-details">
-                        <div class="history-title" title="${item.title}">${item.title || 'Pinterest Video'}</div>
-                        <button class="history-btn-reload" data-url="${item.url}">Load Pin &rarr;</button>
-                    </div>
-                `;
-                card.querySelector('.history-btn-reload').addEventListener('click', () => {
+
+                const thumb = document.createElement('img');
+                thumb.className = 'history-thumb';
+                const safeThumb = (item.thumbnail && (item.thumbnail.startsWith('https://') || item.thumbnail.startsWith('/')))
+                    ? item.thumbnail
+                    : '/static/icons/favicon.svg';
+                thumb.src = safeThumb;
+                thumb.alt = 'Pin thumbnail';
+                thumb.loading = 'lazy';
+
+                const details = document.createElement('div');
+                details.className = 'history-details';
+
+                const titleEl = document.createElement('div');
+                titleEl.className = 'history-title';
+                titleEl.title = item.title || '';
+                titleEl.textContent = item.title || 'Pinterest Video';
+
+                const reloadBtn = document.createElement('button');
+                reloadBtn.className = 'history-btn-reload';
+                reloadBtn.textContent = 'Load Pin →';
+                reloadBtn.addEventListener('click', () => {
                     pinUrlInput.value = item.url;
                     updateInputState();
                     handleFetch();
                 });
+
+                details.appendChild(titleEl);
+                details.appendChild(reloadBtn);
+                card.appendChild(thumb);
+                card.appendChild(details);
                 historyGrid.appendChild(card);
             });
 

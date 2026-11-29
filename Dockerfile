@@ -16,8 +16,10 @@ COPY requirements.txt .
 RUN pip install --upgrade pip && \
     pip install -r requirements.txt
 
-# Copy application source
+# Copy application source and drop root privileges
 COPY . .
+RUN useradd -m -u 10001 appuser && chown -R appuser:appuser /app
+USER appuser
 
 EXPOSE 5000
 
