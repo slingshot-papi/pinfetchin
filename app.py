@@ -8,6 +8,7 @@ import re
 import json
 import time
 import uuid
+import secrets
 import mimetypes
 import logging
 import subprocess
@@ -33,6 +34,7 @@ from flask import (
     stream_with_context,
 )
 from werkzeug.exceptions import HTTPException
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -56,8 +58,17 @@ TAKEDOWN_LOG_PATH = os.path.join(BASE_DIR, "takedown_requests.jsonl")
 CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "contact@pinfetch.app")
 
 app = Flask(__name__, static_folder=STATIC_DIR, template_folder=TEMPLATES_DIR)
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 # Cap request body size at 64 KB to prevent large-payload DoS
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+# Secure cookie defaults
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("RENDER"))
+
+_csrf_serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"], salt="pinfetch-csrf")
+# Cap concurrent ffmpeg remux/transcode processes to prevent CPU/RAM exhaustion
+_FFMPEG_SEMAPHORE = threading.Semaphore(4)
 
 
 @app.after_request
@@ -349,6 +360,9 @@ def api_download():
                     "-f", "mp4",
                     "pipe:1"
                 ]
+            if not _FFMPEG_SEMAPHORE.acquire(blocking=False):
+                return "Server is busy processing other videos. Please try again in a few seconds.", 503
+
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -369,6 +383,7 @@ def api_download():
                         proc.wait(timeout=2)
                     except Exception:
                         pass
+                    _FFMPEG_SEMAPHORE.release()
 
             return Response(
                 stream_with_context(generate_hls_mp4()),
@@ -431,9 +446,12 @@ def api_download():
         status_code = remote_resp.status_code if remote_resp.status_code in [200, 206] else 200
 
         def generate():
-            for chunk in remote_resp.iter_content(chunk_size=64 * 1024):
-                if chunk:
-                    yield chunk
+            try:
+                for chunk in remote_resp.iter_content(chunk_size=64 * 1024):
+                    if chunk:
+                        yield chunk
+            finally:
+                remote_resp.close()
 
         return Response(
             stream_with_context(generate()),
@@ -483,6 +501,9 @@ def api_audio():
             "pipe:1"
         ]
 
+        if not _FFMPEG_SEMAPHORE.acquire(blocking=False):
+            return "Server is busy processing other audio requests. Please try again in a few seconds.", 503
+
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -503,6 +524,7 @@ def api_audio():
                     proc.wait(timeout=2)
                 except Exception:
                     pass
+                _FFMPEG_SEMAPHORE.release()
 
         return Response(
             stream_with_context(generate_audio()),
@@ -557,7 +579,7 @@ def terms():
 
 @app.route("/takedown", methods=["GET", "POST"])
 def takedown():
-    """Takedown request page with rate limiting and same-origin CSRF check."""
+    """Takedown request page with rate limiting, CSRF token verification, and same-origin check."""
     if request.method == "POST":
         # Rate-limit takedown submissions (5 per 10 minutes per IP)
         allowed, _, retry_after = rate_limiter.is_allowed("takedown", get_client_ip(), 5, 600)
@@ -569,7 +591,7 @@ def takedown():
                 headers={"Retry-After": str(retry_after)},
             )
 
-        # Basic CSRF protection: verify Origin/Referer host matches request host when present
+        # Verify Origin/Referer host matches request host when present
         origin = request.headers.get("Origin") or request.headers.get("Referer")
         if origin:
             from urllib.parse import urlparse
@@ -578,7 +600,14 @@ def takedown():
             if origin_host and req_host and origin_host != req_host:
                 return "Cross-site form submission rejected.", 403
 
+        # Verify signed CSRF token (valid for 2 hours)
         form = request.form
+        token = form.get("csrf_token", "")
+        try:
+            _csrf_serializer.loads(token, max_age=7200)
+        except (BadSignature, SignatureExpired):
+            return "Invalid or expired CSRF token. Please reload the page and try again.", 403
+
         entry = {
             "id": str(uuid.uuid4()),
             "submitted_at": datetime.now(timezone.utc).isoformat(),
@@ -592,8 +621,10 @@ def takedown():
             with open(TAKEDOWN_LOG_PATH, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry) + "\n")
         logger.info(f"Takedown request submitted: id={entry['id']} pin_url={entry['pin_url']}")
-        return render_template("takedown.html", submitted=True)
-    return render_template("takedown.html", submitted=False)
+        return render_template("takedown.html", submitted=True, csrf_token="")
+
+    csrf_token = _csrf_serializer.dumps("takedown")
+    return render_template("takedown.html", submitted=False, csrf_token=csrf_token)
 
 
 if __name__ == "__main__":

@@ -55,6 +55,7 @@
         <p>By submitting this form, you confirm the above statements are true and accurate. Submitting a false DMCA notice may result in legal liability under 17 U.S.C. § 512(f).</p>
 
         <form class="takedown-form" method="POST" action="/takedown">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <div>
                 <label for="name">Full Name *</label>
                 <input type="text" id="name" name="name" required maxlength="100" placeholder="Your legal name or company name">

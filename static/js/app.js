@@ -228,7 +228,8 @@ document.addEventListener('DOMContentLoaded', () => {
         
         if (data.uploader) {
             creatorLink.textContent = data.uploader;
-            creatorLink.href = data.uploader_url || data.webpage_url || '#';
+            const rawCreatorUrl = data.uploader_url || data.webpage_url || '';
+            creatorLink.href = rawCreatorUrl.startsWith('https://') ? rawCreatorUrl : '#';
         } else {
             creatorLink.textContent = 'Pinterest Creator';
             creatorLink.href = '#';
@@ -375,24 +376,47 @@ document.addEventListener('DOMContentLoaded', () => {
                 const card = document.createElement('div');
                 card.className = 'carousel-card';
                 const dlUrl = `/api/download?url=${encodeURIComponent(img.original_url)}&title=${encodeURIComponent(data.title + '_photo_' + (idx + 1))}&type=image`;
-                const thumbUrl = (img.resolutions && img.resolutions[2]) ? img.resolutions[2].url : img.original_url;
+                const rawThumb = (img.resolutions && img.resolutions[2]) ? img.resolutions[2].url : img.original_url;
+                const thumbUrl = (rawThumb && rawThumb.startsWith('https://')) ? rawThumb : '/static/icons/favicon.svg';
+                const safeExt = (img.ext || 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
 
-                card.innerHTML = `
-                    <div class="carousel-img-wrap">
-                        <img class="carousel-thumb" src="${thumbUrl}" alt="Pin photo ${idx + 1}" loading="lazy">
-                        <span class="carousel-photo-num">#${idx + 1}</span>
-                    </div>
-                    <div class="carousel-body">
-                        <a href="${dlUrl}" class="carousel-btn-dl" download="${sanitizeTitle(data.title)}_photo_${idx + 1}.${img.ext}">
-                            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
-                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                <polyline points="7 10 12 15 17 10"></polyline>
-                                <line x1="12" y1="15" x2="12" y2="3"></line>
-                            </svg>
-                            <span>Download HD</span>
-                        </a>
-                    </div>
+                const imgWrap = document.createElement('div');
+                imgWrap.className = 'carousel-img-wrap';
+
+                const thumbImg = document.createElement('img');
+                thumbImg.className = 'carousel-thumb';
+                thumbImg.src = thumbUrl;
+                thumbImg.alt = `Pin photo ${idx + 1}`;
+                thumbImg.loading = 'lazy';
+
+                const numSpan = document.createElement('span');
+                numSpan.className = 'carousel-photo-num';
+                numSpan.textContent = `#${idx + 1}`;
+
+                imgWrap.appendChild(thumbImg);
+                imgWrap.appendChild(numSpan);
+
+                const bodyDiv = document.createElement('div');
+                bodyDiv.className = 'carousel-body';
+
+                const dlBtn = document.createElement('a');
+                dlBtn.href = dlUrl;
+                dlBtn.className = 'carousel-btn-dl';
+                dlBtn.setAttribute('download', `${sanitizeTitle(data.title)}_photo_${idx + 1}.${safeExt}`);
+                dlBtn.innerHTML = `
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="7 10 12 15 17 10"></polyline>
+                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
                 `;
+                const btnSpan = document.createElement('span');
+                btnSpan.textContent = 'Download HD';
+                dlBtn.appendChild(btnSpan);
+
+                bodyDiv.appendChild(dlBtn);
+                card.appendChild(imgWrap);
+                card.appendChild(bodyDiv);
                 carouselGrid.appendChild(card);
             });
 

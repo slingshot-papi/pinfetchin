@@ -14,6 +14,7 @@ from urllib.parse import urlparse, urljoin
 import requests
 from requests.adapters import HTTPAdapter
 import yt_dlp
+from security import validate_pinterest_url
 
 logger = logging.getLogger(__name__)
 
@@ -48,19 +49,24 @@ def clean_pinterest_url(url: str) -> str:
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
 
-    # If it's a short pin.it link, resolve redirect
+    # If it's a short pin.it link, resolve redirect and re-validate target against SSRF
     parsed = urlparse(url)
     if "pin.it" in parsed.netloc:
+        resolved = None
         try:
             resp = _SESSION.head(url, allow_redirects=True, timeout=5)
-            url = resp.url
+            resolved = resp.url
         except Exception as e:
             logger.warning(f"Failed to resolve pin.it redirect: {e}")
             try:
                 with _SESSION.get(url, allow_redirects=True, timeout=5, stream=True) as resp:
-                    url = resp.url
+                    resolved = resp.url
             except Exception:
                 pass
+        if resolved:
+            ok, safe_resolved = validate_pinterest_url(resolved, allow_pin_it=True, resolve_dns=True)
+            if ok:
+                url = safe_resolved
     return url
 
 
@@ -84,6 +90,7 @@ def extract_with_ytdlp(url: str) -> dict | None:
         'nocheckcertificate': True,
         'noplaylist': True,
         'hls_prefer_native': True,
+        'allowed_extractors': ['Pinterest.*'],
         'user_agent': USER_AGENT,
         'socket_timeout': 8,
     }
