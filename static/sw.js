@@ -1,14 +1,16 @@
 /**
  * PinFetch Service Worker
- * Caches core app shell assets for fast loading and offline resilience
+ * Uses network-first for HTML/CSS/JS so UI updates apply immediately.
  */
 
-const CACHE_NAME = 'pinfetch-v2';
+const CACHE_NAME = 'pinfetch-v7';
 const STATIC_ASSETS = [
-    '/',
-    '/static/css/style.css',
-    '/static/js/app.js',
-    '/static/js/pwa.js',
+    '/static/css/style.css?v=7',
+    '/static/js/state.js?v=7',
+    '/static/js/api.js?v=7',
+    '/static/js/ui.js?v=7',
+    '/static/js/app.js?v=7',
+    '/static/js/pwa.js?v=2',
     '/static/icons/favicon.svg',
     '/static/icons/icon-192.svg',
     '/manifest.json'
@@ -16,50 +18,36 @@ const STATIC_ASSETS = [
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) => {
-            return cache.addAll(STATIC_ASSETS);
-        })
+        caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
     );
     self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
     event.waitUntil(
-        caches.keys().then((keys) => {
-            return Promise.all(
-                keys.map((key) => {
-                    if (key !== CACHE_NAME) {
-                        return caches.delete(key);
-                    }
-                })
-            );
-        })
+        caches.keys().then((keys) =>
+            Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        )
     );
     self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
     const requestUrl = new URL(event.request.url);
-
-    // Only cache GET requests and do not cache API requests
     if (event.request.method !== 'GET' || requestUrl.pathname.startsWith('/api/')) {
         return;
     }
 
+    // Network-first strategy: always get fresh CSS/HTML/JS when online, fall back to cache offline
     event.respondWith(
-        caches.match(event.request).then((cachedResponse) => {
-            if (cachedResponse) {
-                // Fetch fresh copy in background (stale-while-revalidate)
-                fetch(event.request).then((networkResponse) => {
-                    if (networkResponse && networkResponse.status === 200) {
-                        caches.open(CACHE_NAME).then((cache) => {
-                            cache.put(event.request, networkResponse.clone());
-                        });
-                    }
-                }).catch(() => {});
-                return cachedResponse;
-            }
-            return fetch(event.request);
-        })
+        fetch(event.request)
+            .then((networkResponse) => {
+                if (networkResponse && networkResponse.status === 200 && requestUrl.origin === self.location.origin) {
+                    const clone = networkResponse.clone();
+                    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+                }
+                return networkResponse;
+            })
+            .catch(() => caches.match(event.request))
     );
 });

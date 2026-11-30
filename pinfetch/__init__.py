@@ -45,7 +45,7 @@ def create_app(config_class=Config, run_updater: bool = True) -> Flask:
             "Content-Security-Policy",
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://partner.googleadservices.com; "
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
             "font-src 'self' https://fonts.gstatic.com; "
             "img-src 'self' data: https://*.pinimg.com https://*.pinterest.com; "
             "media-src 'self' blob: https://*.pinimg.com https://*.pinterest.com; "

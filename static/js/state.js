@@ -52,12 +52,14 @@ window.PinFetchState = (() => {
         state.theme = initialTheme;
         state.history = loadHistory();
         document.documentElement.setAttribute('data-theme', state.theme);
+        document.documentElement.setAttribute('data-bs-theme', state.theme);
         notify();
     };
 
     const setTheme = (theme) => {
         state.theme = theme === 'light' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', state.theme);
+        document.documentElement.setAttribute('data-bs-theme', state.theme);
         try {
             localStorage.setItem(THEME_KEY, state.theme);
         } catch (_) {}
