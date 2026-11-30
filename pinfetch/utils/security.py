@@ -1,13 +1,17 @@
 """
 Security helpers for PinFetch:
-- Strict Pinterest URL & SSRF validation (blocks private/loopback/metadata IPs and non-HTTPS schemes)
-- Hostname allowlisting for pinterest.*, pinimg.com, and pin.it
+- Strict Pinterest URL & SSRF validation
+- ASCII-safe filename sanitization for Content-Disposition
+- Signed CSRF token generation & verification
+- Same-origin request validation
 """
 
 import ipaddress
 import re
 import socket
+import unicodedata
 from urllib.parse import urlparse
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 _MAX_URL_LENGTH = 2048
 
@@ -76,7 +80,6 @@ def validate_pinterest_url(
     if parsed.scheme.lower() not in allowed_schemes:
         return False, "Unsupported URL scheme."
 
-    # Block userinfo (@) tricks such as https://pinterest.com@127.0.0.1/
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         return False, "Invalid URL authority."
 
@@ -84,7 +87,6 @@ def validate_pinterest_url(
     if not hostname or not is_allowed_pinterest_host(hostname, allow_pin_it=allow_pin_it):
         return False, "URL must belong to an official Pinterest domain."
 
-    # Restrict non-standard ports
     if parsed.port not in (None, 80, 443):
         return False, "Invalid URL port."
 
@@ -98,3 +100,37 @@ def validate_pinterest_url(
             return False, "Blocked non-public network address."
 
     return True, url
+
+
+def sanitize_filename(filename: str, fallback: str = "pinterest_video") -> str:
+    """Make filename ASCII-safe for HTTP Content-Disposition headers."""
+    ascii_name = unicodedata.normalize("NFKD", filename or "").encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r'[\\/*?:"<>|]', "", ascii_name)
+    cleaned = re.sub(r'\s+', "_", cleaned).strip("._")
+    return (cleaned or fallback)[:80]
+
+
+def is_same_origin(origin_or_referer: str | None, request_host: str) -> bool:
+    """Verify Origin/Referer host matches request_host when provided."""
+    if not origin_or_referer:
+        return True
+    origin_host = urlparse(origin_or_referer).netloc.lower()
+    req_host = (request_host or "").lower()
+    return not (origin_host and req_host and origin_host != req_host)
+
+
+class CsrfManager:
+    """Stateless signed CSRF token generator and verifier."""
+
+    def __init__(self, secret_key: str, salt: str = "pinfetch-csrf"):
+        self._serializer = URLSafeTimedSerializer(secret_key, salt=salt)
+
+    def generate(self, purpose: str = "form") -> str:
+        return self._serializer.dumps(purpose)
+
+    def verify(self, token: str, max_age: int = 7200) -> bool:
+        try:
+            self._serializer.loads(token or "", max_age=max_age)
+            return True
+        except (BadSignature, SignatureExpired):
+            return False

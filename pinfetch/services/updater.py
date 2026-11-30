@@ -1,22 +1,22 @@
 """
-Automatic yt-dlp updater.
-Checks PyPI for new yt-dlp releases at startup and periodically in the background,
-upgrading the package automatically when a newer version is available.
+Automatic yt-dlp updater service.
+Checks PyPI for new yt-dlp releases at startup and periodically in the background.
 """
 
 import importlib.metadata
 import logging
-import os
 import subprocess
 import sys
 import threading
 import time
 import requests
 
+from pinfetch.config import Config
+
 logger = logging.getLogger(__name__)
 
 PYPI_URL = "https://pypi.org/pypi/yt-dlp/json"
-_update_lock = threading.Lock()
+_UPDATE_LOCK = threading.Lock()
 
 
 def get_installed_version() -> str:
@@ -33,13 +33,12 @@ def get_latest_pypi_version(timeout: int = 5) -> str | None:
         resp = requests.get(PYPI_URL, timeout=timeout)
         resp.raise_for_status()
         return resp.json().get("info", {}).get("version")
-    except Exception as e:
-        logger.debug(f"Could not check PyPI for yt-dlp updates: {e}")
+    except Exception as exc:
+        logger.debug(f"Could not check PyPI for yt-dlp updates: {exc}")
         return None
 
 
 def _parse_version(ver: str) -> tuple[int, ...]:
-    """Parse dot-separated version string into a comparable tuple of ints."""
     parts = []
     for part in ver.strip().split("."):
         digits = "".join(ch for ch in part if ch.isdigit())
@@ -48,14 +47,11 @@ def _parse_version(ver: str) -> tuple[int, ...]:
 
 
 def update_ytdlp_if_needed() -> bool:
-    """
-    Check PyPI and upgrade yt-dlp if a newer version is available.
-    Returns True if an upgrade was performed, False otherwise.
-    """
-    if os.environ.get("YTDLP_AUTO_UPDATE", "true").lower() in ("0", "false", "no"):
+    """Check PyPI and upgrade yt-dlp if a newer version is available."""
+    if not Config.YTDLP_AUTO_UPDATE:
         return False
 
-    with _update_lock:
+    with _UPDATE_LOCK:
         current = get_installed_version()
         latest = get_latest_pypi_version()
         if not latest:
@@ -77,20 +73,17 @@ def update_ytdlp_if_needed() -> bool:
                 logger.info(f"yt-dlp successfully upgraded to v{latest}.")
                 return True
             logger.warning(f"yt-dlp upgrade failed (exit {result.returncode}): {result.stderr.strip()}")
-        except Exception as e:
-            logger.warning(f"yt-dlp upgrade error: {e}")
+        except Exception as exc:
+            logger.warning(f"yt-dlp upgrade error: {exc}")
         return False
 
 
 def start_background_updater() -> None:
     """Start a daemon thread that periodically checks for yt-dlp updates."""
-    if os.environ.get("YTDLP_AUTO_UPDATE", "true").lower() in ("0", "false", "no"):
+    if not Config.YTDLP_AUTO_UPDATE:
         return
 
-    try:
-        interval_hours = float(os.environ.get("YTDLP_UPDATE_INTERVAL_HOURS", "12"))
-    except ValueError:
-        interval_hours = 12.0
+    interval_hours = Config.YTDLP_UPDATE_INTERVAL_HOURS
     interval_seconds = max(300.0, interval_hours * 3600.0)
 
     def _loop():
