@@ -39,6 +39,7 @@ class Config:
     APP_VERSION = "2.1.0"
     PORT = _env_int("PORT", 5000)
     CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "contact@pinfetch.app")
+    TEMPLATES_AUTO_RELOAD = True
 
     SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
     MAX_CONTENT_LENGTH = _env_int("MAX_CONTENT_LENGTH_BYTES", 64 * 1024)
