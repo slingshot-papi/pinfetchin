@@ -1,6 +1,6 @@
 """Web UI & Legal Page Blueprint."""
 
-from flask import Blueprint, Response, current_app, render_template, request, send_from_directory
+from flask import Blueprint, Response, current_app, render_template, request
 
 from pinfetch.config import Config
 from pinfetch.services.takedown import record_takedown_request
@@ -66,18 +66,3 @@ def takedown():
         return render_template("takedown.html", submitted=True, csrf_token="")
 
     return render_template("takedown.html", submitted=False, csrf_token=_csrf().generate("takedown"))
-
-
-@web_bp.route("/manifest.json")
-def manifest():
-    """PWA Web App Manifest."""
-    return send_from_directory(Config.STATIC_DIR, "manifest.json", mimetype="application/manifest+json")
-
-
-@web_bp.route("/sw.js")
-def service_worker():
-    """PWA Service Worker file."""
-    response = send_from_directory(Config.STATIC_DIR, "sw.js", mimetype="application/javascript")
-    response.headers["Service-Worker-Allowed"] = "/"
-    response.headers["Cache-Control"] = "no-cache"
-    return response
