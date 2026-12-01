@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PinSave Static — Free Pinterest Image &amp; Video Downloader</title>
+  <meta name="description" content="Download high-resolution Pinterest images, GIFs, and videos directly in your browser. 100% static, client-side, mobile-friendly, and free to use." />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#e60023" />
+
+  <!-- Google AdSense Verification & Script Placeholder
+       Replace ca-pub-XXXXXXXXXXXXXXXX with your actual AdSense Publisher ID when approved.
+       Keep this script commented or with your live ID only on your deployed domain. -->
+  <!--
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXXX"
+     crossorigin="anonymous"></script>
+  -->
+
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="index.html" class="brand" aria-label="PinSave Static Home">
+        <span class="brand-icon" aria-hidden="true">P</span>
+        <span class="brand-text">PinSave <span class="brand-badge">Static</span></span>
+      </a>
+      <button class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav" aria-label="Toggle navigation menu">
+        <span></span><span></span><span></span>
+      </button>
+      <nav id="primary-nav" class="primary-nav" aria-label="Main navigation">
+        <a href="#downloader" class="nav-link active">Downloader</a>
+        <a href="#how-it-works" class="nav-link">How It Works</a>
+        <a href="#bookmarklet" class="nav-link">Zero-Proxy Bookmarklet</a>
+        <a href="about.html" class="nav-link">About</a>
+        <a href="contact.html" class="nav-link">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Top Responsive AdSense Slot (728x90 Desktop / 320x100 Mobile) -->
+  <div class="container ad-wrapper" aria-label="Advertisement">
+    <div class="ad-slot ad-slot-banner" data-ad-slot="top-banner">
+      <span class="ad-label">Advertisement</span>
+      <div class="ad-placeholder">
+        <!-- Insert Google AdSense <ins class="adsbygoogle"> unit here -->
+        <span>Responsive Ad Space (AdSense Ready)</span>
+      </div>
+    </div>
+  </div>
+
+  <main id="main-content">
+    <!-- Hero & Downloader Tool -->
+    <section id="downloader" class="hero-section">
+      <div class="container">
+        <div class="hero-card">
+          <h1>Pinterest Image &amp; Video Downloader</h1>
+          <p class="hero-subtitle">
+            Save high-resolution Pinterest images, GIFs, and videos directly from your browser.
+            <strong>No backend server, no cloud storage, no tracking.</strong>
+          </p>
+
+          <form id="download-form" class="download-form" novalidate>
+            <label for="pin-url" class="sr-only">Pinterest Pin URL or Media URL</label>
+            <div class="input-group">
+              <input
+                type="url"
+                id="pin-url"
+                name="pin-url"
+                placeholder="Paste Pinterest Pin URL (e.g. https://www.pinterest.com/pin/...) or i.pinimg.com link"
+                autocomplete="off"
+                required
+              />
+              <button type="button" id="paste-btn" class="btn btn-secondary" title="Paste from clipboard">
+                Paste
+              </button>
+              <button type="submit" id="fetch-btn" class="btn btn-primary">
+                Get Media
+              </button>
+            </div>
+
+            <details class="advanced-options">
+              <summary>Static Mode &amp; Proxy Options</summary>
+              <div class="options-grid">
+                <div class="option-item">
+                  <label for="proxy-select">Pin Page Resolver (for <code>pinterest.com/pin/</code> links):</label>
+                  <select id="proxy-select">
+                    <option value="allorigins">Public CORS Relay (AllOrigins)</option>
+                    <option value="corsproxy">Public CORS Relay (CorsProxy.io)</option>
+                    <option value="direct">Direct / No Relay (for pinimg.com or Bookmarklet)</option>
+                    <option value="custom">Custom CORS Relay URL</option>
+                  </select>
+                </div>
+                <div class="option-item hidden" id="custom-proxy-wrap">
+                  <label for="custom-proxy-url">Custom Relay Prefix (e.g. <code>https://your-relay/?url=</code>):</label>
+                  <input type="url" id="custom-proxy-url" placeholder="https://example.com/?url=" />
+                </div>
+              </div>
+              <p class="hint-text">
+                <strong>Why is a relay optional?</strong> Browsers block direct cross-origin reads of <code>pinterest.com</code> HTML (CORS).
+                For 100% proxy-free extraction, use direct <code>i.pinimg.com</code> links or the
+                <a href="#bookmarklet">Zero-Proxy Bookmarklet</a> below.
+              </p>
+            </details>
+          </form>
+
+          <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+          <!-- Result Preview Card -->
+          <div id="result-card" class="result-card hidden">
+            <div class="result-media-wrap" id="result-media-wrap"></div>
+            <div class="result-meta">
+              <h2 id="result-title">Pinterest Media</h2>
+              <p id="result-info" class="result-info"></p>
+              <div class="result-actions">
+                <a id="download-link" class="btn btn-primary" href="#" download="pinterest-media" target="_blank" rel="noopener noreferrer">
+                  Download Original
+                </a>
+                <button type="button" id="copy-url-btn" class="btn btn-secondary">Copy Media URL</button>
+                <button type="button" id="save-obsidian-btn" class="btn btn-outline">Export Obsidian Note (.md)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- In-Content AdSense Slot -->
+    <div class="container ad-wrapper" aria-label="Advertisement">
+      <div class="ad-slot ad-slot-rectangle" data-ad-slot="in-content">
+        <span class="ad-label">Advertisement</span>
+        <div class="ad-placeholder">
+          <span>In-Article / Display Ad Space (AdSense Ready)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- How It Works (Valuable Content for Users & AdSense Compliance) -->
+    <section id="how-it-works" class="content-section">
+      <div class="container">
+        <h2>How PinSave Static Works</h2>
+        <p class="section-intro">
+          Unlike traditional downloaders that route your requests through third-party cloud servers,
+          PinSave Static runs entirely inside your web browser on PC, Android, and iOS.
+        </p>
+
+        <div class="steps-grid">
+          <article class="step-card">
+            <div class="step-num">1</div>
+            <h3>Copy the Pin Link</h3>
+            <p>Open Pinterest in your browser or mobile app, tap <strong>Share</strong>, and choose <strong>Copy Link</strong> (or copy the direct image/video URL).</p>
+          </article>
+          <article class="step-card">
+            <div class="step-num">2</div>
+            <h3>Paste &amp; Resolve</h3>
+            <p>Paste the link above and click <strong>Get Media</strong>. PinSave upgrades image paths to <code>/originals/</code> resolution when available.</p>
+          </article>
+          <article class="step-card">
+            <div class="step-num">3</div>
+            <h3>Save to Your Device</h3>
+            <p>Preview the image or video and tap <strong>Download Original</strong> to save it directly to your PC, Mac, iPhone, or Android device.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Zero-Proxy Bookmarklet Section -->
+    <section id="bookmarklet" class="content-section alt-bg">
+      <div class="container">
+        <h2>100% Offline / Zero-Proxy Bookmarklet</h2>
+        <p class="section-intro">
+          Want to extract Pins without any CORS relay at all? Drag the button below to your browser bookmarks bar.
+          When viewing any Pin on <code>pinterest.com</code>, click the bookmark to extract the highest-quality media locally and open it here.
+        </p>
+        <div class="bookmarklet-box">
+          <a id="bookmarklet-link" class="btn btn-primary" href="#">PinSave Extract</a>
+          <button type="button" id="copy-bookmarklet-btn" class="btn btn-secondary">Copy Bookmarklet Code</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Local History / Obsidian Export -->
+    <section id="history-section" class="content-section">
+      <div class="container">
+        <div class="section-header-row">
+          <h2>Recent Local History</h2>
+          <button type="button" id="clear-history-btn" class="btn btn-outline btn-sm">Clear History</button>
+        </div>
+        <p class="section-intro">Stored only in your browser's <code>localStorage</code>. Nothing is ever sent to a server.</p>
+        <div id="history-list" class="history-list">
+          <p class="empty-state">No media fetched yet in this browser.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ & Compliance Notice -->
+    <section id="faq" class="content-section alt-bg">
+      <div class="container">
+        <h2>Frequently Asked Questions</h2>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Does PinSave Static store my downloads or use cloud hosting?</summary>
+            <p>No. This website is a pure static HTML/CSS/JavaScript application. It does not operate any backend server, database, or cloud storage. Your history stays in your own browser.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Is this tool affiliated with Pinterest or Google?</summary>
+            <p>No. PinSave Static is an independent utility and is not affiliated with, endorsed by, or sponsored by Pinterest, Inc. or Google LLC. All trademarks belong to their respective owners.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What content am I allowed to download?</summary>
+            <p>You may only download content that you own, have explicit permission to download, or that is licensed for personal/fair-use archiving under applicable copyright law and Pinterest's Terms of Service. Do not use this tool for commercial redistribution or copyright infringement.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Does it work on mobile phones (iOS &amp; Android)?</summary>
+            <p>Yes. The interface is responsive and tested for mobile touchscreens as well as desktop browsers.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Cookie & AdSense Consent Banner -->
+  <div id="cookie-banner" class="cookie-banner hidden" role="dialog" aria-live="polite" aria-label="Cookie and Privacy Notice">
+    <div class="container cookie-inner">
+      <p>
+        We use local browser storage for your download history and, when enabled, Google AdSense cookies to serve relevant ads.
+        See our <a href="privacy.html">Privacy Policy</a> and <a href="terms.html">Terms of Service</a>.
+      </p>
+      <div class="cookie-actions">
+        <button type="button" id="accept-cookies-btn" class="btn btn-primary btn-sm">Accept</button>
+        <button type="button" id="decline-cookies-btn" class="btn btn-secondary btn-sm">Essential Only</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <h3>PinSave Static</h3>
+        <p>A lightweight, client-side Pinterest media utility built for PC and mobile browsers without backend hosting.</p>
+      </div>
+      <div>
+        <h4>Legal &amp; Compliance</h4>
+        <ul>
+          <li><a href="privacy.html">Privacy Policy (Google AdSense)</a></li>
+          <li><a href="terms.html">Terms of Service (Pinterest &amp; Google)</a></li>
+          <li><a href="dmca.html">DMCA &amp; Copyright Policy</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Site Info</h4>
+        <ul>
+          <li><a href="about.html">About Us</a></li>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="sitemap.xml">Sitemap</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <p>&copy; <span id="year"></span> PinSave Static. Not affiliated with Pinterest, Inc. or Google LLC.</p>
+    </div>
+  </footer>
+
+  <script src="js/app.js"></script>
+</body>
+</html>

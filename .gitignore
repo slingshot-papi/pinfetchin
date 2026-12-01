@@ -22,3 +22,7 @@ service-account*.json
 
 # Sensitive user data — never commit takedown logs
 takedown_requests.jsonl
+
+# Obsidian local workspace state
+obsidian-memory/.obsidian/workspace.json
+obsidian-memory/.obsidian/workspace-mobile.json
